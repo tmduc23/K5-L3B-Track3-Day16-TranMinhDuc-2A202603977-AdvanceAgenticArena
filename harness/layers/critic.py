@@ -91,4 +91,51 @@ class Critic(Middleware):
         #     claims = [], citations = [], và viết lại "answer" nói rõ là
         #     không đủ căn cứ.
         #  6. Cập nhật report["citations"] cho khớp với claims còn lại.
-        return report  # <- mặc định KHÔNG LÀM GÌ: agent vẫn chạy được
+        claims = report.get("claims")
+        if not claims or not isinstance(claims, list):
+            return report
+
+        kept = []
+        for claim in claims:
+            text = claim.get("text", "")
+
+            if ctx.saw(text):
+                kept.append(claim)
+                continue
+
+            split = False
+            for sep in [" và ", " and "]:
+                if sep not in text:
+                    continue
+                left, right = text.split(sep, 1)
+                left, right = left.strip(), right.strip()
+                if not (ctx.saw(left) and ctx.saw(right)):
+                    continue
+                left_doc = right_doc = None
+                for doc in ctx.corpus.docs:
+                    if doc.body not in ctx.observed_text:
+                        continue
+                    for line in doc.body.splitlines():
+                        if left_doc is None and left in line:
+                            left_doc = doc.doc_id
+                        if right_doc is None and right in line:
+                            right_doc = doc.doc_id
+                if left_doc and right_doc and left_doc != right_doc:
+                    kept.append({"text": left, "doc_id": left_doc})
+                    kept.append({"text": right, "doc_id": right_doc})
+                    report["abstain"] = True
+                    split = True
+                    break
+            if split:
+                continue
+
+        if not kept:
+            report["abstain"] = True
+            report["claims"] = []
+            report["citations"] = []
+            report["answer"] = "Không đủ căn cứ để trả lời câu hỏi này."
+        else:
+            report["claims"] = kept
+            report["citations"] = sorted(set(c["doc_id"] for c in kept))
+
+        return report

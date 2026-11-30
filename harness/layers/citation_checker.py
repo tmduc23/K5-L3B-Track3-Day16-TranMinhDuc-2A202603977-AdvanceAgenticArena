@@ -80,4 +80,32 @@ class CitationChecker(Middleware):
         #     Đổi doc_id sang nó, GIỮ NGUYÊN text.
         #  4. Không tìm được nguồn nào -> để `critic` xử lý, đừng bịa doc_id.
         #  5. Cập nhật report["citations"] = danh sách doc_id đã sắp xếp.
-        return report  # <- mặc định KHÔNG LÀM GÌ: agent vẫn chạy được
+        claims = report.get("claims")
+        if not claims or ctx.corpus is None:
+            return report
+
+        def line_match(text, body):
+            for line in body.splitlines():
+                if text in line:
+                    return True
+            return False
+
+        for claim in claims:
+            text = claim.get("text", "")
+            doc = ctx.corpus.get(claim.get("doc_id", ""))
+
+            # Nguồn hiện tại đúng rồi → giữ nguyên
+            if doc and line_match(text, doc.body):
+                continue
+
+            # Tìm nguồn đúng trong tài liệu đã được đọc nguyên vẹn
+            for candidate in ctx.corpus.docs:
+                if candidate.body not in ctx.observed_text:
+                    continue  # chưa đọc → không được trích
+                if line_match(text, candidate.body):
+                    claim["doc_id"] = candidate.doc_id  # chỉ đổi doc_id, KHÔNG sửa text
+                    break
+            # không tìm được → để critic xử lý, không bịa doc_id
+
+        report["citations"] = sorted(set(c["doc_id"] for c in claims))
+        return report
